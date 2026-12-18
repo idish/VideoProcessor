@@ -18,6 +18,7 @@ import com.hw.videoprocessor.util.AudioUtil;
 import com.hw.videoprocessor.util.CL;
 import com.hw.videoprocessor.util.PcmToWavUtil;
 import com.hw.videoprocessor.util.ProcessControl;
+import com.hw.videoprocessor.util.VideoDecoders;
 import com.hw.videoprocessor.util.VideoMultiStepProgress;
 import com.hw.videoprocessor.util.VideoProgressAve;
 import com.hw.videoprocessor.util.VideoProgressListener;
@@ -479,6 +480,7 @@ public class VideoProcessor {
         processor.input.setDataSource(extractor);
         int videoIndex = VideoUtil.selectTrack(extractor, false);
         int audioIndex = VideoUtil.selectTrack(extractor, true);
+        VideoDecoders.Choice decoder = chooseDecoder(extractor, videoIndex);
         MediaMuxer mediaMuxer = new MediaMuxer(processor.output, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
         int muxerAudioTrackIndex = 0;
@@ -540,6 +542,8 @@ public class VideoProcessor {
         AudioProcessThread audioProcessThread = new AudioProcessThread(context, processor.input, mediaMuxer, processor.startTimeMs, audioEndTimeMs,
                 muxerAudioTrackIndex, muxerStartLatch);
         encodeThread.setProgressAve(progressAve);
+        encodeThread.setMaxSize(processor.maxLongSide, processor.maxShortSide);
+        decodeThread.setDecoder(decoder);
         audioProcessThread.setProgressAve(progressAve);
         ProcessControl control = processor.control();
         decodeThread.setControl(control);
@@ -570,6 +574,24 @@ public class VideoProcessor {
                 new Exception[]{decodeThread.getException(), encodeThread.getException(), audioProcessThread.getException()},
                 new long[]{decodeThread.getExceptionTimeNs(), encodeThread.getExceptionTimeNs(), audioProcessThread.getExceptionTimeNs()}
         );
+    }
+
+    /**
+     * The decoder to use (null: the phone's default one). Throws
+     * {@link VideoNotSupportedException} for a video no decoder on the phone can read, before the
+     * output file is made. The extractor is released when this throws.
+     */
+    private static VideoDecoders.Choice chooseDecoder(MediaExtractor extractor, int videoIndex) throws Exception {
+        try {
+            return VideoDecoders.choose(extractor.getTrackFormat(videoIndex));
+        } catch (VideoNotSupportedException e) {
+            extractor.release();
+            throw e;
+        } catch (Exception e) {
+            // Only a choice: the default decoder still gets its chance
+            CL.e(e);
+            return null;
+        }
     }
 
     /**
@@ -652,6 +674,7 @@ public class VideoProcessor {
         MediaExtractor extractor = new MediaExtractor();
         processor.input.setDataSource(extractor);
         int videoIndex = VideoUtil.selectTrack(extractor, false);
+        VideoDecoders.Choice decoder = chooseDecoder(extractor, videoIndex);
         MediaMuxer mediaMuxer = new MediaMuxer(processor.output, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
         extractor.selectTrack(videoIndex);
@@ -680,6 +703,8 @@ public class VideoProcessor {
                 processor.frameRate == null ? srcFrameRate : processor.frameRate, processor.speed, processor.dropFrames, videoIndex, decodeDone);
 
         encodeThread.setProgressAve(progressAve);
+        encodeThread.setMaxSize(processor.maxLongSide, processor.maxShortSide);
+        decodeThread.setDecoder(decoder);
         ProcessControl control = processor.control();
         decodeThread.setControl(control);
         encodeThread.setControl(control);
@@ -1347,6 +1372,8 @@ public class VideoProcessor {
         private Integer frameRate;
         @Nullable
         private Integer iFrameInterval;
+        private int maxLongSide;
+        private int maxShortSide;
         @Nullable
         private VideoProgressListener listener;
         @Nullable
@@ -1395,6 +1422,18 @@ public class VideoProcessor {
 
         public Processor outHeight(int outHeight) {
             this.outHeight = outHeight;
+            return this;
+        }
+
+        /**
+         * Scale the video down, keeping its shape, to fit in maxLongSide x maxShortSide in either
+         * orientation (1920, 1080: a portrait video fits in 1080x1920, a landscape one in
+         * 1920x1080). Smaller videos keep their size. Whatever this says, a video is also scaled
+         * down when the phone's encoder can't take its size.
+         */
+        public Processor maxSize(int maxLongSide, int maxShortSide) {
+            this.maxLongSide = maxLongSide;
+            this.maxShortSide = maxShortSide;
             return this;
         }
 

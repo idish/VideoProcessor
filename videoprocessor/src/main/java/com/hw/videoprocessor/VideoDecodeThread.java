@@ -3,12 +3,14 @@ package com.hw.videoprocessor;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
+import android.os.Build;
 import android.view.Surface;
 import com.hw.videoprocessor.util.CL;
 import com.hw.videoprocessor.util.FrameDropper;
 import com.hw.videoprocessor.util.InputSurface;
 import com.hw.videoprocessor.util.OutputSurface;
 import com.hw.videoprocessor.util.ProcessControl;
+import com.hw.videoprocessor.util.VideoDecoders;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -43,6 +45,8 @@ public class VideoDecodeThread extends Thread {
     private FrameDropper mFrameDropper;
     private ProcessControl mControl = ProcessControl.none();
     private volatile long mExceptionAtNs;
+    @Nullable
+    private VideoDecoders.Choice mDecoderChoice;
     /** Frames in a row whose picture never reached the surface (5 s wait each) before giving up. */
     static final int MAX_MISSED_FRAMES_IN_A_ROW = 3;
 
@@ -105,6 +109,23 @@ public class VideoDecodeThread extends Thread {
         }
     }
 
+    /** Which decoder to create ({@link VideoDecoders}); null for the default one. */
+    public void setDecoder(@Nullable VideoDecoders.Choice decoder) {
+        mDecoderChoice = decoder;
+    }
+
+    /**
+     * For HDR video (HLG or PQ), asks the decoder to tone-map it to SDR, which is what the H.264
+     * output is: drawn as it is, HDR pictures come out washed out. Decoders that can't ignore it.
+     */
+    private static void requestSdrToneMapping(MediaFormat format) {
+        if (Build.VERSION.SDK_INT < 31 || !format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) return;
+        int transfer = format.getInteger(MediaFormat.KEY_COLOR_TRANSFER);
+        if (transfer == MediaFormat.COLOR_TRANSFER_HLG || transfer == MediaFormat.COLOR_TRANSFER_ST2084) {
+            format.setInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+        }
+    }
+
     public void setControl(ProcessControl control) {
         mControl = control;
     }
@@ -141,10 +162,23 @@ public class VideoDecodeThread extends Thread {
         MediaFormat inputFormat = mExtractor.getTrackFormat(mVideoIndex);
 
         //初始化解码器
-        mDecoder = MediaCodec.createDecoderByType(inputFormat.getString(MediaFormat.KEY_MIME));
+        String decoderName = mDecoderChoice == null ? null : mDecoderChoice.name;
+        mDecoder = decoderName != null
+                ? MediaCodec.createByCodecName(decoderName)
+                : MediaCodec.createDecoderByType(inputFormat.getString(MediaFormat.KEY_MIME));
+        requestSdrToneMapping(inputFormat);
         mOutputSurface = new OutputSurface();
-        mDecoder.configure(inputFormat, mOutputSurface.getSurface(), null, 0);
-        mDecoder.start();
+        try {
+            mDecoder.configure(inputFormat, mOutputSurface.getSurface(), null, 0);
+            mDecoder.start();
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            if (mDecoderChoice != null && mDecoderChoice.noneTakesSize) {
+                throw new VideoNotSupportedException(VideoNotSupportedException.Reason.SIZE,
+                        "No decoder on this phone takes a " + inputFormat.getInteger(MediaFormat.KEY_WIDTH) + "x"
+                                + inputFormat.getInteger(MediaFormat.KEY_HEIGHT) + " video", e);
+            }
+            throw e;
+        }
         //丢帧判断
         int frameIndex = 0;
         if (mDropFrames && mSrcFrameRate != null && mDstFrameRate != null) {
