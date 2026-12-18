@@ -8,6 +8,7 @@ import com.hw.videoprocessor.util.CL;
 import com.hw.videoprocessor.util.FrameDropper;
 import com.hw.videoprocessor.util.InputSurface;
 import com.hw.videoprocessor.util.OutputSurface;
+import com.hw.videoprocessor.util.ProcessControl;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -40,6 +41,10 @@ public class VideoDecodeThread extends Thread {
     private Integer mSrcFrameRate;
     private boolean mDropFrames;
     private FrameDropper mFrameDropper;
+    private ProcessControl mControl = ProcessControl.none();
+    private volatile long mExceptionAtNs;
+    /** Frames in a row whose picture never reached the surface (5 s wait each) before giving up. */
+    static final int MAX_MISSED_FRAMES_IN_A_ROW = 3;
 
     public VideoDecodeThread(IVideoEncodeThread videoEncodeThread, MediaExtractor extractor,
                              @Nullable Integer startTimeMs, @Nullable Integer endTimeMs,
@@ -67,7 +72,7 @@ public class VideoDecodeThread extends Thread {
         try {
             doDecode();
         } catch (Exception e) {
-            mException = e;
+            fail(e);
             CL.e(e);
         } finally {
             if (mInputSurface != null) {
@@ -76,29 +81,57 @@ public class VideoDecodeThread extends Thread {
             if (mOutputSurface != null) {
                 mOutputSurface.release();
             }
-            try {
-                if (mDecoder != null) {
+            if (mDecoder != null) {
+                // Apart: stop() throws for a codec whose start() failed, and skipping release()
+                // then left the refused codec counted against the phone's codec budget, so even a
+                // retry on its own was refused
+                try {
                     mDecoder.stop();
-                    mDecoder.release();
+                } catch (Exception e) {
+                    fail(e);
+                    CL.e(e);
                 }
-            } catch (Exception e) {
-                mException = mException == null ? e : mException;
-                CL.e(e);
+                try {
+                    mDecoder.release();
+                } catch (Exception e) {
+                    fail(e);
+                    CL.e(e);
+                }
             }
+            // Always, also when decoding failed: the encoder only stops once it sees this, so a
+            // decoder that failed (e.g. a codec start refused for resources) used to leave the
+            // encoder, and the whole process call, waiting forever
+            mDecodeDone.set(true);
         }
     }
 
-    private void doDecode() throws IOException {
+    public void setControl(ProcessControl control) {
+        mControl = control;
+    }
+
+    private void fail(Exception e) {
+        if (mException == null) {
+            mException = e;
+            mExceptionAtNs = System.nanoTime();
+        }
+    }
+
+    /** {@link System#nanoTime()} when the first error happened, for picking the root cause. */
+    public long getExceptionTimeNs() {
+        return mExceptionAtNs;
+    }
+
+    private void doDecode() throws Exception {
         CountDownLatch eglContextLatch = mVideoEncodeThread.getEglContextLatch();
         try {
             boolean await = eglContextLatch.await(5, TimeUnit.SECONDS);
             if (!await) {
-                mException = new TimeoutException("wait eglContext timeout!");
+                fail(new TimeoutException("wait eglContext timeout!"));
                 return;
             }
         } catch (InterruptedException e) {
             CL.e(e);
-            mException = e;
+            fail(e);
             return;
         }
         Surface encodeSurface = mVideoEncodeThread.getSurface();
@@ -129,8 +162,10 @@ public class VideoDecodeThread extends Thread {
         boolean inputDone = false;
         long videoStartTimeUs = -1;
         int decodeTryAgainCount = 0;
+        int missedFramesInARow = 0;
 
         while (!decoderDone) {
+            mControl.throwIfStopped("decode");
             //还有帧数据，输入解码器
             if (!inputDone) {
                 boolean eof = false;
@@ -138,6 +173,7 @@ public class VideoDecodeThread extends Thread {
                 if (index == mVideoIndex) {
                     int inputBufIndex = mDecoder.dequeueInputBuffer(TIMEOUT_USEC);
                     if (inputBufIndex >= 0) {
+                        mControl.touch();
                         ByteBuffer inputBuf = mDecoder.getInputBuffer(inputBufIndex);
                         int chunkSize = mExtractor.readSampleData(inputBuf, 0);
                         if (chunkSize < 0) {
@@ -190,6 +226,7 @@ public class VideoDecodeThread extends Thread {
                     //ignore
                     CL.e("unexpected result from decoder.dequeueOutputBuffer: " + outputBufferIndex);
                 } else {
+                    mControl.touch();
                     boolean doRender = true;
                     //解码数据可用
                     if (mEndTimeMs != null && info.presentationTimeUs >= mEndTimeMs * 1000) {
@@ -223,7 +260,14 @@ public class VideoDecodeThread extends Thread {
                             errorWait = true;
                             CL.e(e.getMessage());
                         }
-                        if (!errorWait) {
+                        if (errorWait) {
+                            missedFramesInARow++;
+                            if (missedFramesInARow >= MAX_MISSED_FRAMES_IN_A_ROW) {
+                                throw new TimeoutException("No decoded picture reached the surface for "
+                                        + missedFramesInARow + " frames in a row");
+                            }
+                        } else {
+                            missedFramesInARow = 0;
                             if (videoStartTimeUs == -1) {
                                 videoStartTimeUs = info.presentationTimeUs;
                                 CL.i("videoStartTime:" + videoStartTimeUs / 1000);

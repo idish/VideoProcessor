@@ -6,6 +6,7 @@ import android.media.MediaFormat;
 import android.media.MediaMuxer;
 import com.hw.videoprocessor.util.AudioUtil;
 import com.hw.videoprocessor.util.CL;
+import com.hw.videoprocessor.util.ProcessControl;
 import com.hw.videoprocessor.util.VideoProgressAve;
 import com.hw.videoprocessor.util.VideoProgressListener;
 
@@ -31,6 +32,8 @@ public class AudioProcessThread extends Thread implements VideoProgressListener 
     private MediaExtractor mExtractor;
     private CountDownLatch mMuxerStartLatch;
     private VideoProgressAve mProgressAve;
+    private ProcessControl mControl = ProcessControl.none();
+    private volatile long mExceptionAtNs;
 
     public AudioProcessThread(Context context, VideoProcessor.MediaSource mediaSource, MediaMuxer muxer,
                               @Nullable Integer startTimeMs, @Nullable Integer endTimeMs,
@@ -55,7 +58,10 @@ public class AudioProcessThread extends Thread implements VideoProgressListener 
         try {
             doProcessAudio();
         } catch (Exception e) {
-            mException = e;
+            if (mException == null) {
+                mException = e;
+                mExceptionAtNs = System.nanoTime();
+            }
             CL.e(e);
         } finally {
             mExtractor.release();
@@ -74,9 +80,14 @@ public class AudioProcessThread extends Thread implements VideoProgressListener 
             //音频暂不支持变速
             Integer startTimeUs = mStartTimeMs == null ? null : mStartTimeMs * 1000;
             Integer endTimeUs = mEndTimeMs == null ? null : mEndTimeMs * 1000;
-            boolean await = mMuxerStartLatch.await(30, TimeUnit.SECONDS);
-            if (!await) {
-                throw new TimeoutException("wait muxerStartLatch timeout!");
+            // The muxer starts with the video's first encoded frame. Wait in short steps, so a
+            // process whose video side failed (or that was cancelled) doesn't hold this for 30 s
+            long deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (!mMuxerStartLatch.await(200, TimeUnit.MILLISECONDS)) {
+                mControl.throwIfStopped("audio, waiting for the video to start");
+                if (System.nanoTime() > deadlineNs) {
+                    throw new TimeoutException("wait muxerStartLatch timeout!");
+                }
             }
             if (!inputMimeType.equals(outputMimeType)) {
                 AudioUtil.writeAudioTrackDecode(mContext, mExtractor, mMuxer, mMuxerAudioTrackIndex, startTimeUs, endTimeUs,
@@ -95,12 +106,22 @@ public class AudioProcessThread extends Thread implements VideoProgressListener 
         return mException;
     }
 
+    public void setControl(ProcessControl control) {
+        mControl = control;
+    }
+
+    /** {@link System#nanoTime()} when the first error happened, for picking the root cause. */
+    public long getExceptionTimeNs() {
+        return mExceptionAtNs;
+    }
+
     public void setProgressAve(VideoProgressAve progressAve) {
         mProgressAve = progressAve;
     }
 
     @Override
     public void onProgress(float progress) {
+        mControl.touch();
         if (mProgressAve != null) {
             mProgressAve.setAudioProgress(progress);
         }
