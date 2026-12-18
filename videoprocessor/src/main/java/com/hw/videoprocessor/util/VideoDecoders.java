@@ -40,32 +40,20 @@ public final class VideoDecoders {
         }
     }
 
-    /** Which decoder to use. */
-    public static final class Choice {
-        /** The decoder to create by name, or null for {@code createDecoderByType()}. */
-        @Nullable
-        public final String name;
-        /**
-         * No decoder says it takes the video's size: if the default one then fails to start, the
-         * video is too big for this phone (rather than the decoder being busy).
-         */
-        public final boolean noneTakesSize;
-
-        Choice(@Nullable String name, boolean noneTakesSize) {
-            this.name = name;
-            this.noneTakesSize = noneTakesSize;
-        }
-    }
-
     /**
-     * The decoder for this video: by name when the phone's first one can't take it and another
-     * says it can; else the default one (the lists aren't always right, so it still gets a try).
+     * The decoder to create by name for this video, or null for {@code createDecoderByType()}
+     * (when the phone's first decoder takes it).
      *
-     * @throws VideoNotSupportedException for a 10-bit video no decoder takes the profile of
+     * @throws VideoNotSupportedException when no decoder on the phone says it takes the video:
+     *                                    10-bit (HDR) with no 10-bit decoder, or a size none takes.
+     *                                    Handing a decoder a size it doesn't take isn't safe: on a
+     *                                    Galaxy A03s (decoders up to 2048) a 4K video crashed a
+     *                                    system process and restarted the phone.
      */
-    public static Choice choose(MediaFormat format) throws VideoNotSupportedException {
+    @Nullable
+    public static String choose(MediaFormat format) throws VideoNotSupportedException {
         String mime = format.getString(MediaFormat.KEY_MIME);
-        if (mime == null) return new Choice(null, false);
+        if (mime == null) return null;
         int profile = format.containsKey(MediaFormat.KEY_PROFILE) ? format.getInteger(MediaFormat.KEY_PROFILE) : -1;
         int width = format.containsKey(MediaFormat.KEY_WIDTH) ? format.getInteger(MediaFormat.KEY_WIDTH) : 0;
         int height = format.containsKey(MediaFormat.KEY_HEIGHT) ? format.getInteger(MediaFormat.KEY_HEIGHT) : 0;
@@ -81,28 +69,31 @@ public final class VideoDecoders {
                     continue;
                 }
                 MediaCodecInfo.VideoCapabilities video = caps.getVideoCapabilities();
-                boolean takesSize = video == null || width <= 0 || height <= 0 || video.isSizeSupported(width, height);
+                // Either way round: some decoders only list landscape sizes and read portrait ones too
+                boolean takesSize = video == null || width <= 0 || height <= 0
+                        || video.isSizeSupported(width, height) || video.isSizeSupported(height, width);
                 candidates.add(new Candidate(info.getName(), isHardware(info), takesSize, takesProfile(caps, profile)));
             } catch (Exception e) {
                 CL.e(e);
             }
         }
-        String chosen = choose(candidates, isTenBit(mime, profile));
+        String chosen = choose(candidates, isTenBit(mime, profile), width + "x" + height);
         if (chosen != null) {
             CL.w("decoding " + mime + " " + width + "x" + height + " profile " + profile + " with " + chosen);
         }
-        boolean noneTakesSize = !candidates.isEmpty();
-        for (Candidate c : candidates) noneTakesSize &= !c.takesSize;
-        return new Choice(chosen, noneTakesSize);
+        return chosen;
     }
 
     /** {@link #choose(MediaFormat)}'s rule, on the phone's decoders in its own order. */
     @Nullable
-    static String choose(List<Candidate> candidates, boolean tenBit) throws VideoNotSupportedException {
+    static String choose(List<Candidate> candidates, boolean tenBit, String size) throws VideoNotSupportedException {
+        if (candidates.isEmpty()) return null;
         Candidate firstTakesAll = null;
         boolean anyTakesProfile = false;
+        boolean anyTakesSize = false;
         for (Candidate c : candidates) {
             anyTakesProfile |= c.takesProfile;
+            anyTakesSize |= c.takesSize;
             if (c.takesSize && c.takesProfile) {
                 if (firstTakesAll == null) firstTakesAll = c;
                 if (c.hardware) {
@@ -111,11 +102,15 @@ public final class VideoDecoders {
                 }
             }
         }
-        if (tenBit && !anyTakesProfile && !candidates.isEmpty()) {
+        if (tenBit && !anyTakesProfile) {
             throw new VideoNotSupportedException(VideoNotSupportedException.Reason.TEN_BIT,
                     "No decoder on this phone takes this 10-bit (HDR) video");
         }
-        if (firstTakesAll == null || (!candidates.isEmpty() && candidates.get(0) == firstTakesAll)) {
+        if (!anyTakesSize) {
+            throw new VideoNotSupportedException(VideoNotSupportedException.Reason.SIZE,
+                    "No decoder on this phone takes a " + size + " video");
+        }
+        if (firstTakesAll == null || candidates.get(0) == firstTakesAll) {
             return null;
         }
         return firstTakesAll.name;

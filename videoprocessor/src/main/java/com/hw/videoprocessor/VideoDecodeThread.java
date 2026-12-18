@@ -10,7 +10,6 @@ import com.hw.videoprocessor.util.FrameDropper;
 import com.hw.videoprocessor.util.InputSurface;
 import com.hw.videoprocessor.util.OutputSurface;
 import com.hw.videoprocessor.util.ProcessControl;
-import com.hw.videoprocessor.util.VideoDecoders;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -46,7 +45,7 @@ public class VideoDecodeThread extends Thread {
     private ProcessControl mControl = ProcessControl.none();
     private volatile long mExceptionAtNs;
     @Nullable
-    private VideoDecoders.Choice mDecoderChoice;
+    private String mDecoderName;
     /** Frames in a row whose picture never reached the surface (5 s wait each) before giving up. */
     static final int MAX_MISSED_FRAMES_IN_A_ROW = 3;
 
@@ -109,9 +108,9 @@ public class VideoDecodeThread extends Thread {
         }
     }
 
-    /** Which decoder to create ({@link VideoDecoders}); null for the default one. */
-    public void setDecoder(@Nullable VideoDecoders.Choice decoder) {
-        mDecoderChoice = decoder;
+    /** The decoder to create by name ({@link VideoDecoders}); null for the default one. */
+    public void setDecoderName(@Nullable String decoderName) {
+        mDecoderName = decoderName;
     }
 
     /**
@@ -162,23 +161,13 @@ public class VideoDecodeThread extends Thread {
         MediaFormat inputFormat = mExtractor.getTrackFormat(mVideoIndex);
 
         //初始化解码器
-        String decoderName = mDecoderChoice == null ? null : mDecoderChoice.name;
-        mDecoder = decoderName != null
-                ? MediaCodec.createByCodecName(decoderName)
+        mDecoder = mDecoderName != null
+                ? MediaCodec.createByCodecName(mDecoderName)
                 : MediaCodec.createDecoderByType(inputFormat.getString(MediaFormat.KEY_MIME));
         requestSdrToneMapping(inputFormat);
         mOutputSurface = new OutputSurface();
-        try {
-            mDecoder.configure(inputFormat, mOutputSurface.getSurface(), null, 0);
-            mDecoder.start();
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            if (mDecoderChoice != null && mDecoderChoice.noneTakesSize) {
-                throw new VideoNotSupportedException(VideoNotSupportedException.Reason.SIZE,
-                        "No decoder on this phone takes a " + inputFormat.getInteger(MediaFormat.KEY_WIDTH) + "x"
-                                + inputFormat.getInteger(MediaFormat.KEY_HEIGHT) + " video", e);
-            }
-            throw e;
-        }
+        mDecoder.configure(inputFormat, mOutputSurface.getSurface(), null, 0);
+        mDecoder.start();
         //丢帧判断
         int frameIndex = 0;
         if (mDropFrames && mSrcFrameRate != null && mDstFrameRate != null) {

@@ -480,7 +480,7 @@ public class VideoProcessor {
         processor.input.setDataSource(extractor);
         int videoIndex = VideoUtil.selectTrack(extractor, false);
         int audioIndex = VideoUtil.selectTrack(extractor, true);
-        VideoDecoders.Choice decoder = chooseDecoder(extractor, videoIndex);
+        String decoderName = chooseDecoder(extractor, videoIndex);
         MediaMuxer mediaMuxer = new MediaMuxer(processor.output, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
         int muxerAudioTrackIndex = 0;
@@ -543,7 +543,7 @@ public class VideoProcessor {
                 muxerAudioTrackIndex, muxerStartLatch);
         encodeThread.setProgressAve(progressAve);
         encodeThread.setMaxSize(processor.maxLongSide, processor.maxShortSide);
-        decodeThread.setDecoder(decoder);
+        decodeThread.setDecoderName(decoderName);
         audioProcessThread.setProgressAve(progressAve);
         ProcessControl control = processor.control();
         decodeThread.setControl(control);
@@ -577,11 +577,12 @@ public class VideoProcessor {
     }
 
     /**
-     * The decoder to use (null: the phone's default one). Throws
+     * The decoder to use by name (null: the phone's default one). Throws
      * {@link VideoNotSupportedException} for a video no decoder on the phone can read, before the
      * output file is made. The extractor is released when this throws.
      */
-    private static VideoDecoders.Choice chooseDecoder(MediaExtractor extractor, int videoIndex) throws Exception {
+    @Nullable
+    private static String chooseDecoder(MediaExtractor extractor, int videoIndex) throws Exception {
         try {
             return VideoDecoders.choose(extractor.getTrackFormat(videoIndex));
         } catch (VideoNotSupportedException e) {
@@ -674,7 +675,7 @@ public class VideoProcessor {
         MediaExtractor extractor = new MediaExtractor();
         processor.input.setDataSource(extractor);
         int videoIndex = VideoUtil.selectTrack(extractor, false);
-        VideoDecoders.Choice decoder = chooseDecoder(extractor, videoIndex);
+        String decoderName = chooseDecoder(extractor, videoIndex);
         MediaMuxer mediaMuxer = new MediaMuxer(processor.output, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
         extractor.selectTrack(videoIndex);
@@ -704,7 +705,7 @@ public class VideoProcessor {
 
         encodeThread.setProgressAve(progressAve);
         encodeThread.setMaxSize(processor.maxLongSide, processor.maxShortSide);
-        decodeThread.setDecoder(decoder);
+        decodeThread.setDecoderName(decoderName);
         ProcessControl control = processor.control();
         decodeThread.setControl(control);
         encodeThread.setControl(control);

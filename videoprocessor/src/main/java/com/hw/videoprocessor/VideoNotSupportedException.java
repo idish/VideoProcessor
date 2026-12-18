@@ -8,7 +8,7 @@ public class VideoNotSupportedException extends Exception {
     public enum Reason {
         /** 10-bit video (HDR, e.g. HLG or HDR10 from a phone camera) and no decoder takes 10 bits. */
         TEN_BIT,
-        /** Bigger than any decoder on the phone takes (e.g. 4K on a phone that plays up to 2K). */
+        /** Bigger than any decoder on the phone takes (e.g. 4K on a phone whose decoders go up to 2048). */
         SIZE,
     }
 
