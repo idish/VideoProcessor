@@ -642,7 +642,9 @@ public class AudioUtil {
         extractor.seekTo(startTimeUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
         MediaFormat audioFormat = extractor.getTrackFormat(audioTrack);
         long durationUs = audioFormat.getLong(MediaFormat.KEY_DURATION);
-        int maxBufferSize = audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE);
+        // Extractors don't always report max-input-size for the audio track: fall back as the
+        // decode path does, instead of a NullPointerException that fails every cut of the video.
+        int maxBufferSize = getAudioMaxBufferSize(audioFormat);
         ByteBuffer buffer = ByteBuffer.allocateDirect(maxBufferSize);
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
 
