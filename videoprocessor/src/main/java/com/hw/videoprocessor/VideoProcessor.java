@@ -17,6 +17,7 @@ import com.hw.videoprocessor.util.AudioFadeUtil;
 import com.hw.videoprocessor.util.AudioUtil;
 import com.hw.videoprocessor.util.CL;
 import com.hw.videoprocessor.util.PcmToWavUtil;
+import com.hw.videoprocessor.util.ProcessControl;
 import com.hw.videoprocessor.util.VideoMultiStepProgress;
 import com.hw.videoprocessor.util.VideoProgressAve;
 import com.hw.videoprocessor.util.VideoProgressListener;
@@ -31,6 +32,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static com.hw.videoprocessor.util.AudioUtil.getAudioBitrate;
 
@@ -539,21 +541,21 @@ public class VideoProcessor {
                 muxerAudioTrackIndex, muxerStartLatch);
         encodeThread.setProgressAve(progressAve);
         audioProcessThread.setProgressAve(progressAve);
+        ProcessControl control = processor.control();
+        decodeThread.setControl(control);
+        encodeThread.setControl(control);
+        audioProcessThread.setControl(control);
 
         decodeThread.start();
         encodeThread.start();
         audioProcessThread.start();
-        try {
-            long s = System.currentTimeMillis();
-            decodeThread.join();
-            encodeThread.join();
-            long e1 = System.currentTimeMillis();
-            audioProcessThread.join();
-            long e2 = System.currentTimeMillis();
-            CL.w(String.format("编解码:%dms,音频:%dms", e1 - s, e1 - s));
-        } catch (InterruptedException e) {
-            e.printStackTrace();
+        boolean interrupted = joinAll(control, decodeThread, encodeThread);
+        if (muxerStartLatch.getCount() > 0) {
+            // The video side ended without starting the muxer (it failed): the audio side would
+            // otherwise wait 30 s for it
+            control.abort();
         }
+        interrupted |= joinAll(control, audioProcessThread);
 
         try {
             mediaMuxer.release();
@@ -561,13 +563,56 @@ public class VideoProcessor {
         } catch (Exception e2) {
             CL.e(e2);
         }
-        if (encodeThread.getException() != null) {
-            throw encodeThread.getException();
-        } else if (decodeThread.getException() != null) {
-            throw decodeThread.getException();
-        } else if (audioProcessThread.getException() != null) {
-            throw audioProcessThread.getException();
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
+        throwFirstError(
+                new Exception[]{decodeThread.getException(), encodeThread.getException(), audioProcessThread.getException()},
+                new long[]{decodeThread.getExceptionTimeNs(), encodeThread.getExceptionTimeNs(), audioProcessThread.getExceptionTimeNs()}
+        );
+    }
+
+    /**
+     * Waits for the threads to end. If the calling thread is interrupted meanwhile, tells them to
+     * stop and keeps waiting: the muxer and extractor are only released once no thread uses them.
+     * Returns whether an interrupt arrived, so the caller can restore it.
+     */
+    private static boolean joinAll(ProcessControl control, Thread... threads) {
+        boolean interrupted = false;
+        for (Thread thread : threads) {
+            while (true) {
+                try {
+                    thread.join();
+                    break;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                    control.abort();
+                }
+            }
+        }
+        return interrupted;
+    }
+
+    /**
+     * Throws the error that happened first (the root cause: one thread failing makes the others
+     * fail after it), with the later ones attached as suppressed. Does nothing if none failed.
+     */
+    private static void throwFirstError(Exception[] errors, long[] timesNs) throws Exception {
+        int first = -1;
+        for (int i = 0; i < errors.length; i++) {
+            if (errors[i] != null && (first == -1 || timesNs[i] - timesNs[first] < 0)) {
+                first = i;
+            }
+        }
+        if (first == -1) {
+            return;
+        }
+        for (int i = 0; i < errors.length; i++) {
+            if (i != first && errors[i] != null && errors[i] != errors[first]) {
+                errors[first].addSuppressed(errors[i]);
+            }
+        }
+        throw errors[first];
     }
 
 
@@ -635,17 +680,12 @@ public class VideoProcessor {
                 processor.frameRate == null ? srcFrameRate : processor.frameRate, processor.speed, processor.dropFrames, videoIndex, decodeDone);
 
         encodeThread.setProgressAve(progressAve);
+        ProcessControl control = processor.control();
+        decodeThread.setControl(control);
+        encodeThread.setControl(control);
         decodeThread.start();
         encodeThread.start();
-        try {
-            long s = System.currentTimeMillis();
-            decodeThread.join();
-            encodeThread.join();
-            long e1 = System.currentTimeMillis();
-            CL.w(String.format("编解码:%dms,音频:%dms", e1 - s, e1 - s));
-        } catch (InterruptedException e) {
-            e.printStackTrace();
-        }
+        boolean interrupted = joinAll(control, decodeThread, encodeThread);
 
         try {
             mediaMuxer.release();
@@ -653,11 +693,13 @@ public class VideoProcessor {
         } catch (Exception e2) {
             CL.e(e2);
         }
-        if (encodeThread.getException() != null) {
-            throw encodeThread.getException();
-        } else if (decodeThread.getException() != null) {
-            throw decodeThread.getException();
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
+        throwFirstError(
+                new Exception[]{decodeThread.getException(), encodeThread.getException()},
+                new long[]{decodeThread.getExceptionTimeNs(), encodeThread.getExceptionTimeNs()}
+        );
     }
 
     public static void reverseVideoNoDecode(MediaSource input, String output, boolean reverseAudio) throws IOException {
@@ -1313,6 +1355,10 @@ public class VideoProcessor {
          * 帧率超过指定帧率时是否丢帧
          */
         private boolean dropFrames = false;
+        @Nullable
+        private AtomicBoolean cancelSignal;
+        @Nullable
+        private AtomicLong activityNs;
 
         public Processor(Context context) {
             this.context = context;
@@ -1393,6 +1439,28 @@ public class VideoProcessor {
         public Processor progressListener(VideoProgressListener listener) {
             this.listener = listener;
             return this;
+        }
+
+        /**
+         * Set it (from any thread) to stop the process: its threads end within a few seconds,
+         * release their codecs, and {@link #process()} throws {@link ProcessCancelledException}.
+         */
+        public Processor cancelSignal(AtomicBoolean cancelSignal) {
+            this.cancelSignal = cancelSignal;
+            return this;
+        }
+
+        /**
+         * Gets {@link System#nanoTime()} each time a codec takes or gives a buffer, so the caller
+         * can tell a stuck process (no activity) from a slow one.
+         */
+        public Processor activity(AtomicLong activityNs) {
+            this.activityNs = activityNs;
+            return this;
+        }
+
+        ProcessControl control() {
+            return new ProcessControl(cancelSignal, activityNs);
         }
 
         public void process() throws Exception {

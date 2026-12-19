@@ -7,6 +7,7 @@ import android.media.MediaFormat;
 import android.media.MediaMuxer;
 import android.view.Surface;
 import com.hw.videoprocessor.util.CL;
+import com.hw.videoprocessor.util.ProcessControl;
 import com.hw.videoprocessor.util.VideoProgressAve;
 
 import java.io.IOException;
@@ -39,6 +40,8 @@ public class VideoEncodeThread extends Thread implements IVideoEncodeThread {
     private volatile CountDownLatch mEglContextLatch;
     private volatile Surface mSurface;
     private VideoProgressAve mProgressAve;
+    private ProcessControl mControl = ProcessControl.none();
+    private volatile long mExceptionAtNs;
 
     public VideoEncodeThread(MediaExtractor extractor, MediaMuxer muxer,
                              int bitrate, int resultWidth, int resultHeight, int iFrameInterval,
@@ -65,21 +68,44 @@ public class VideoEncodeThread extends Thread implements IVideoEncodeThread {
             doEncode();
         } catch (Exception e) {
             CL.e(e);
-            mException = e;
+            fail(e);
         } finally {
-            try {
-                if (mEncoder != null) {
+            if (mEncoder != null) {
+                // Apart: stop() throws for a codec whose start() failed, and skipping release()
+                // then left the refused codec counted against the phone's codec budget
+                try {
                     mEncoder.stop();
-                    mEncoder.release();
+                } catch (Exception e) {
+                    fail(e);
+                    CL.e(e);
                 }
-            } catch (Exception e) {
-                mException = mException == null ? e : mException;
-                CL.e(e);
+                try {
+                    mEncoder.release();
+                } catch (Exception e) {
+                    fail(e);
+                    CL.e(e);
+                }
             }
         }
     }
 
-    private void doEncode() throws IOException {
+    public void setControl(ProcessControl control) {
+        mControl = control;
+    }
+
+    private void fail(Exception e) {
+        if (mException == null) {
+            mException = e;
+            mExceptionAtNs = System.nanoTime();
+        }
+    }
+
+    /** {@link System#nanoTime()} when the first error happened, for picking the root cause. */
+    public long getExceptionTimeNs() {
+        return mExceptionAtNs;
+    }
+
+    private void doEncode() throws Exception {
         MediaFormat inputFormat = mExtractor.getTrackFormat(mVideoIndex);
         //初始化编码器
         int frameRate;
@@ -126,6 +152,7 @@ public class VideoEncodeThread extends Thread implements IVideoEncodeThread {
         //开始编码
         //输出
         while (true) {
+            mControl.throwIfStopped("encode");
             if (mDecodeDone.get() && !signalEncodeEnd) {
                 signalEncodeEnd = true;
                 mEncoder.signalEndOfInputStream();
@@ -157,6 +184,7 @@ public class VideoEncodeThread extends Thread implements IVideoEncodeThread {
                 CL.e("unexpected result from decoder.dequeueOutputBuffer: " + outputBufferIndex);
             } else {
                 //编码数据可用
+                mControl.touch();
                 ByteBuffer outputBuffer = mEncoder.getOutputBuffer(outputBufferIndex);
                 if (info.flags == MediaCodec.BUFFER_FLAG_END_OF_STREAM && info.presentationTimeUs < 0) {
                     info.presentationTimeUs = 0;
