@@ -4,6 +4,7 @@ import android.content.Context;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
+import com.hw.videoprocessor.util.TimeUtil;
 import com.hw.videoprocessor.util.AudioUtil;
 import com.hw.videoprocessor.util.CL;
 import com.hw.videoprocessor.util.ProcessControl;
@@ -78,8 +79,8 @@ public class AudioProcessThread extends Thread implements VideoProgressListener 
             String inputMimeType = mediaFormat.containsKey(MediaFormat.KEY_MIME)?mediaFormat.getString(MediaFormat.KEY_MIME):MediaFormat.MIMETYPE_AUDIO_AAC;
             String outputMimeType = MediaFormat.MIMETYPE_AUDIO_AAC;
             //音频暂不支持变速
-            Integer startTimeUs = mStartTimeMs == null ? null : mStartTimeMs * 1000;
-            Integer endTimeUs = mEndTimeMs == null ? null : mEndTimeMs * 1000;
+            Long startTimeUs = TimeUtil.msToUsOrNull(mStartTimeMs);
+            Long endTimeUs = TimeUtil.msToUsOrNull(mEndTimeMs);
             // The muxer starts with the video's first encoded frame. Wait in short steps, so a
             // process whose video side failed (or that was cancelled) doesn't hold this for 30 s
             long deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
