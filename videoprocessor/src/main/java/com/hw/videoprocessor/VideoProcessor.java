@@ -13,6 +13,7 @@ import android.media.MediaRecorder;
 import android.net.Uri;
 import android.util.Log;
 import android.util.Pair;
+import com.hw.videoprocessor.util.TimeUtil;
 import com.hw.videoprocessor.util.AudioFadeUtil;
 import com.hw.videoprocessor.util.AudioUtil;
 import com.hw.videoprocessor.util.CL;
@@ -516,7 +517,7 @@ public class VideoProcessor {
 
         extractor.selectTrack(videoIndex);
         if (processor.startTimeMs != null) {
-            extractor.seekTo(processor.startTimeMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+            extractor.seekTo(TimeUtil.msToUs(processor.startTimeMs), MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
         } else {
             extractor.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
         }
@@ -680,7 +681,7 @@ public class VideoProcessor {
 
         extractor.selectTrack(videoIndex);
         if (processor.startTimeMs != null) {
-            extractor.seekTo(processor.startTimeMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+            extractor.seekTo(TimeUtil.msToUs(processor.startTimeMs), MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
         } else {
             extractor.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
         }
@@ -1033,15 +1034,15 @@ public class VideoProcessor {
         final File videoPcmFile = new File(cacheDir, "video_" + System.currentTimeMillis() + ".pcm");
         File aacPcmFile = new File(cacheDir, "aac_" + System.currentTimeMillis() + ".pcm");
 
-        final Integer startTimeUs = startTimeMs == null ? 0 : startTimeMs * 1000;
-        final Integer endTimeUs = endTimeMs == null ? null : endTimeMs * 1000;
+        final Long startTimeUs = startTimeMs == null ? 0L : TimeUtil.msToUs(startTimeMs);
+        final Long endTimeUs = TimeUtil.msToUsOrNull(endTimeMs);
         final int videoDurationMs;
         if (endTimeUs == null) {
             MediaMetadataRetriever retriever = new MediaMetadataRetriever();
             videoInput.setDataSource(retriever);
             videoDurationMs = Integer.parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
         } else {
-            videoDurationMs = (endTimeUs - startTimeUs) / 1000;
+            videoDurationMs = (int) ((endTimeUs - startTimeUs) / 1000);
         }
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         audioInput.setDataSource(retriever);
@@ -1089,7 +1090,7 @@ public class VideoProcessor {
                 @Override
                 public void run() {
                     try {
-                        AudioUtil.decodeToPCM(audioInput, finalAacPcmFile.getAbsolutePath(), 0, aacDurationMs > videoDurationMs ? videoDurationMs * 1000 : aacDurationMs * 1000);
+                        AudioUtil.decodeToPCM(audioInput, finalAacPcmFile.getAbsolutePath(), 0L, TimeUtil.msToUs(Math.min(videoDurationMs, aacDurationMs)));
                     } catch (IOException e) {
                         throw new RuntimeException(e);
                     } finally {
@@ -1150,8 +1151,8 @@ public class VideoProcessor {
             );
             muxerAudioIndex = mediaMuxer.addTrack(oriAudioFormat);
         } else {
-            AudioUtil.decodeToPCM(audioInput, aacPcmFile.getAbsolutePath(), 0,
-                    aacDurationMs > videoDurationMs ? videoDurationMs * 1000 : aacDurationMs * 1000);
+            AudioUtil.decodeToPCM(audioInput, aacPcmFile.getAbsolutePath(), 0L,
+                    TimeUtil.msToUs(Math.min(videoDurationMs, aacDurationMs)));
             MediaFormat audioTrackFormat = audioExtractor.getTrackFormat(aacAudioIndex);
             audioBitrate = getAudioBitrate(audioTrackFormat);
             channelCount = audioTrackFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ?

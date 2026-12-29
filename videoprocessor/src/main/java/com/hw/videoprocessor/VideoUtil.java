@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.util.Pair;
+import com.hw.videoprocessor.util.TimeUtil;
 import com.hw.videoprocessor.util.AudioUtil;
 import com.hw.videoprocessor.util.CL;
 import com.hw.videoprocessor.util.VideoProgressListener;
@@ -298,7 +299,7 @@ public class VideoUtil {
     }
 
     static long appendVideoTrack(MediaExtractor extractor, MediaMuxer mediaMuxer, int muxerVideoTrackIndex,
-                                 Integer startTimeUs, Integer endTimeUs, long baseMuxerFrameTimeUs, int bitrate, int iFrameInterval,
+                                 Long startTimeUs, Long endTimeUs, long baseMuxerFrameTimeUs, int bitrate, int iFrameInterval,
                                  boolean isFirst, boolean isLast) throws Exception {
 //        int videoTrack = selectTrack(extractor, false);
         int videoTrack = 0;
@@ -306,7 +307,7 @@ public class VideoUtil {
         // We are aware that the video is in position 0, so we don't need to use this util function, maybe it will fix the crash.
         extractor.selectTrack(videoTrack);
         if (startTimeUs == null) {
-            startTimeUs = 0;
+            startTimeUs = 0L;
         }
         extractor.seekTo(startTimeUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
         MediaFormat videoFormat = extractor.getTrackFormat(videoTrack);
@@ -319,8 +320,8 @@ public class VideoUtil {
         VideoAppendEncodeThread encodeThread = new VideoAppendEncodeThread(extractor, mediaMuxer, bitrate,
                 resultWidth, resultHeight, iFrameInterval, videoTrack,
                 decodeDone, baseMuxerFrameTimeUs, isFirst, isLast, muxerVideoTrackIndex);
-        VideoDecodeThread decodeThread = new VideoDecodeThread(encodeThread, extractor, startTimeUs == null ? null : startTimeUs / 1000,
-                endTimeUs == null ? null : endTimeUs / 1000,
+        VideoDecodeThread decodeThread = new VideoDecodeThread(encodeThread, extractor, (int) (startTimeUs / 1000),
+                endTimeUs == null ? null : Integer.valueOf((int) (endTimeUs / 1000)),
                 null, null, null, false,videoTrack, decodeDone);
         decodeThread.start();
         encodeThread.start();
@@ -437,7 +438,7 @@ public class VideoUtil {
     }
 
     public static void seekToLastFrame(MediaExtractor extractor, int trackIndex, int durationMs) {
-        int seekToDuration = durationMs * 1000;
+        long seekToDuration = TimeUtil.msToUs(durationMs);
         if (extractor.getSampleTrackIndex() != trackIndex) {
             extractor.selectTrack(trackIndex);
         }

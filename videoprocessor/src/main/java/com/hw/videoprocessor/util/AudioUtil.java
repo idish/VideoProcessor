@@ -373,13 +373,13 @@ public class AudioUtil {
     /**
      * 需要改变音频速率的情况下，需要先解码->改变速率->编码
      */
-    public static void decodeToPCM(VideoProcessor.MediaSource audioSource, String outPath, Integer startTimeUs, Integer endTimeUs) throws IOException {
+    public static void decodeToPCM(VideoProcessor.MediaSource audioSource, String outPath, Long startTimeUs, Long endTimeUs) throws IOException {
         MediaExtractor extractor = new MediaExtractor();
         audioSource.setDataSource(extractor);
         int audioTrack = VideoUtil.selectTrack(extractor, true);
         extractor.selectTrack(audioTrack);
         if (startTimeUs == null) {
-            startTimeUs = 0;
+            startTimeUs = 0L;
         }
         extractor.seekTo(startTimeUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
         MediaFormat oriAudioFormat = extractor.getTrackFormat(audioTrack);
@@ -625,7 +625,7 @@ public class AudioUtil {
     }
 
     public static long writeAudioTrack(MediaExtractor extractor, MediaMuxer mediaMuxer, int muxerAudioTrackIndex,
-                                       Integer startTimeUs, Integer endTimeUs, VideoProgressListener listener) throws IOException {
+                                       Long startTimeUs, Long endTimeUs, VideoProgressListener listener) throws IOException {
         return writeAudioTrack(extractor, mediaMuxer, muxerAudioTrackIndex, startTimeUs, endTimeUs, 0, listener);
     }
 
@@ -633,11 +633,11 @@ public class AudioUtil {
      * 不需要改变音频速率的情况下，直接读写就可
      */
     public static long writeAudioTrack(MediaExtractor extractor, MediaMuxer mediaMuxer, int muxerAudioTrackIndex,
-                                       Integer startTimeUs, Integer endTimeUs, long baseMuxerFrameTimeUs, VideoProgressListener listener) throws IOException {
+                                       Long startTimeUs, Long endTimeUs, long baseMuxerFrameTimeUs, VideoProgressListener listener) throws IOException {
         int audioTrack = VideoUtil.selectTrack(extractor, true);
         extractor.selectTrack(audioTrack);
         if (startTimeUs == null) {
-            startTimeUs = 0;
+            startTimeUs = 0L;
         }
         extractor.seekTo(startTimeUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
         MediaFormat audioFormat = extractor.getTrackFormat(audioTrack);
@@ -685,12 +685,12 @@ public class AudioUtil {
      * Decodes a non-AAC audio track to PCM and re-encodes it as AAC.
      */
     public static void writeAudioTrackDecode(Context context, MediaExtractor extractor, MediaMuxer mediaMuxer, int muxerAudioTrackIndex,
-                                             Integer startTimeUs, Integer endTimeUs,
+                                             Long startTimeUs, Long endTimeUs,
                                              @Nullable VideoProgressListener listener) throws Exception {
         int audioTrack = VideoUtil.selectTrack(extractor, true);
         extractor.selectTrack(audioTrack);
         if (startTimeUs == null) {
-            startTimeUs = 0;
+            startTimeUs = 0L;
         }
         extractor.seekTo(startTimeUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
         MediaFormat oriAudioFormat = extractor.getTrackFormat(audioTrack);

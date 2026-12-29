@@ -5,6 +5,7 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.os.Build;
 import android.view.Surface;
+import com.hw.videoprocessor.util.TimeUtil;
 import com.hw.videoprocessor.util.CL;
 import com.hw.videoprocessor.util.FrameDropper;
 import com.hw.videoprocessor.util.InputSurface;
@@ -252,13 +253,13 @@ public class VideoDecodeThread extends Thread {
                     mControl.touch();
                     boolean doRender = true;
                     //解码数据可用
-                    if (mEndTimeMs != null && info.presentationTimeUs >= mEndTimeMs * 1000) {
+                    if (mEndTimeMs != null && info.presentationTimeUs >= TimeUtil.msToUs(mEndTimeMs)) {
                         inputDone = true;
                         decoderDone = true;
                         doRender = false;
                         info.flags |= MediaCodec.BUFFER_FLAG_END_OF_STREAM;
                     }
-                    if (mStartTimeMs != null && info.presentationTimeUs < mStartTimeMs * 1000) {
+                    if (mStartTimeMs != null && info.presentationTimeUs < TimeUtil.msToUs(mStartTimeMs)) {
                         doRender = false;
                         CL.e("drop frame startTime = " + mStartTimeMs + " present time = " + info.presentationTimeUs / 1000);
                     }
