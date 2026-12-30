@@ -7,6 +7,7 @@ import android.os.Build;
 import android.view.Surface;
 import com.hw.videoprocessor.util.TimeUtil;
 import com.hw.videoprocessor.util.CL;
+import com.hw.videoprocessor.util.DolbyVision;
 import com.hw.videoprocessor.util.FrameDropper;
 import com.hw.videoprocessor.util.InputSurface;
 import com.hw.videoprocessor.util.OutputSurface;
@@ -159,7 +160,7 @@ public class VideoDecodeThread extends Thread {
         mInputSurface = new InputSurface(encodeSurface);
         mInputSurface.makeCurrent();
 
-        MediaFormat inputFormat = mExtractor.getTrackFormat(mVideoIndex);
+        MediaFormat inputFormat = DolbyVision.toBaseLayerIfNeeded(mExtractor.getTrackFormat(mVideoIndex));
 
         //初始化解码器
         mDecoder = mDecoderName != null
