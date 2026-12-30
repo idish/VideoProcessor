@@ -17,6 +17,7 @@ import com.hw.videoprocessor.util.TimeUtil;
 import com.hw.videoprocessor.util.AudioFadeUtil;
 import com.hw.videoprocessor.util.AudioUtil;
 import com.hw.videoprocessor.util.CL;
+import com.hw.videoprocessor.util.DolbyVision;
 import com.hw.videoprocessor.util.PcmToWavUtil;
 import com.hw.videoprocessor.util.ProcessControl;
 import com.hw.videoprocessor.util.VideoDecoders;
@@ -585,7 +586,7 @@ public class VideoProcessor {
     @Nullable
     private static String chooseDecoder(MediaExtractor extractor, int videoIndex) throws Exception {
         try {
-            return VideoDecoders.choose(extractor.getTrackFormat(videoIndex));
+            return VideoDecoders.choose(DolbyVision.toBaseLayerIfNeeded(extractor.getTrackFormat(videoIndex)));
         } catch (VideoNotSupportedException e) {
             extractor.release();
             throw e;
